@@ -56,6 +56,7 @@ button {
   border: none;
   border-radius: 10px;
   font-weight: 600;
+  touch-action: manipulation;
   transition: filter 0.2s ease, transform 0.1s ease;
 }
 
@@ -252,6 +253,8 @@ input:checked + .slider:before {
   font-size: 0.75rem;
   color: var(--gris-sec);
   min-width: 60px;
+  cursor: pointer;
+  touch-action: manipulation;
 }
 
 .nav-item.active {
@@ -295,6 +298,7 @@ input:checked + .slider:before {
 
 .view {
   display: none;
+  contain: layout style;
 }
 
 .view.active {
@@ -330,7 +334,12 @@ input:checked + .slider:before {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  transition: transform 0.2s, box-shadow 0.2s;
+  cursor: pointer;
+  touch-action: manipulation;
+  contain: layout style;
+  content-visibility: auto;
+  contain-intrinsic-size: 0 320px;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
 .comercio-card:hover {
@@ -414,6 +423,9 @@ input:checked + .slider:before {
   border: 1px solid var(--papel);
   border-radius: 16px;
   padding: 16px;
+  contain: layout style;
+  content-visibility: auto;
+  contain-intrinsic-size: 0 120px;
 }
 
 .promo-titulo {
@@ -561,7 +573,7 @@ body.dark-mode .form-group input,
 body.dark-mode .form-group select,
 body.dark-mode .form-group textarea {
   background: var(--blanco);
-  color: var(--blanco);
+  color: var(--oscuro);
 }
 
 .form-group input::placeholder {

@@ -1,16 +1,24 @@
 // ============================================
 // SW.js - Service Worker para DALE+ PWA
-// Cache estático, offline y Push Notifications con Firebase
+// Cache rápido (Stale-While-Revalidate + Cache First), offline y Push FCM
 // ============================================
 
-const CACHE_NAME = "dale-pwa-v2";
-const STATIC_ASSETS = [
+const CACHE_NAME = "dale-pwa-v3";
+const RUNTIME_CACHE = "dale-runtime-v3";
+
+// Shell local crítico: pequeño y atómico para instalar rápido y no fallar
+const APP_SHELL = [
   "./",
   "./index.html",
   "./manifest.json",
   "./app.js",
   "./styles.css",
   "./firebase-config.js",
+  "./firebase-init.js"
+];
+
+// Recursos externos versionados e imágenes (precarga best-effort sin bloquear install)
+const EXTERNAL_ASSETS = [
   "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
   "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js",
   "https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js",
@@ -18,50 +26,97 @@ const STATIC_ASSETS = [
   "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js",
   "https://www.gstatic.com/firebasejs/10.7.1/firebase-messaging-compat.js",
   "https://raw.githubusercontent.com/Simonchuelo/DALE-/main/assets/logo-dale.png",
-  "https://raw.githubusercontent.com/Simonchuelo/DALE-/main/Logo.png"
+  "https://raw.githubusercontent.com/Simonchuelo/DALE-/main/Logo.png",
+  "https://raw.githubusercontent.com/Simonchuelo/DALE-/main/comercios/comercio-1.jpg",
+  "https://raw.githubusercontent.com/Simonchuelo/DALE-/main/comercios/comercio-2.jpg",
+  "https://raw.githubusercontent.com/Simonchuelo/DALE-/main/comercios/comercio-3.jpg",
+  "https://raw.githubusercontent.com/Simonchuelo/DALE-/main/comercios/comercio-4.jpg",
+  "https://raw.githubusercontent.com/Simonchuelo/DALE-/main/comercios/comercio-5.jpg",
+  "https://raw.githubusercontent.com/Simonchuelo/DALE-/main/comercios/comercio-6.jpg"
 ];
 
-// URLs de comercio del repo GitHub (para cachear)
-const COMERCIO_IMGS = [
-  "comercio-1.jpg", "comercio-2.jpg", "comercio-3.jpg",
-  "comercio-4.jpg", "comercio-5.jpg", "comercio-6.jpg"
-];
-COMERCIO_IMGS.forEach(img => {
-  STATIC_ASSETS.push(`https://raw.githubusercontent.com/Simonchuelo/DALE-/main/comercios/${img}`);
-});
+const IMMUTABLE_HOSTS = new Set([
+  "unpkg.com",
+  "www.gstatic.com",
+  "raw.githubusercontent.com"
+]);
 
-// Instalación: cachear assets estáticos
+const MAX_RUNTIME_ENTRIES = 120;
+
+async function trimCache(cacheName, maxItems) {
+  const cache = await caches.open(cacheName);
+  const keys = await cache.keys();
+  if (keys.length > maxItems) {
+    await Promise.all(keys.slice(0, keys.length - maxItems).map(k => cache.delete(k)));
+  }
+}
+
+// Instalación: cachear shell crítico + warm-up no bloqueante de externos
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(STATIC_ASSETS))
+      .then(async (cache) => {
+        await cache.addAll(APP_SHELL);
+        // No bloquear ni hacer fallar la instalación si un recurso externo tarda o falla
+        await Promise.allSettled(
+          EXTERNAL_ASSETS.map((url) => cache.add(url))
+        );
+      })
       .then(() => self.skipWaiting())
   );
 });
 
 // Activación: limpiar cachés viejas
 self.addEventListener("activate", (event) => {
+  const keep = new Set([CACHE_NAME, RUNTIME_CACHE]);
   event.waitUntil(
-    caches.keys().then((keys) => {
-      return Promise.all(
-        keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key))
-      );
-    }).then(() => self.clients.claim())
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => !keep.has(k)).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
   );
 });
 
-// Estrategia: Cache First para assets estáticos, Network First para APIs
+// Estrategias de caché optimizadas para velocidad
 self.addEventListener("fetch", (event) => {
-  const url = new URL(event.request.url);
+  const req = event.request;
+  if (req.method !== "GET") return;
 
-  // Cache first para imágenes y assets estáticos
-  if (url.origin === location.origin || url.hostname === "raw.githubusercontent.com") {
+  const url = new URL(req.url);
+
+  // 1) App shell local: Stale-While-Revalidate (arranque instantáneo + actualización en segundo plano)
+  if (url.origin === location.origin) {
     event.respondWith(
-      caches.match(event.request).then((cached) => {
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(req);
+        const networkPromise = fetch(req)
+          .then((resp) => {
+            if (resp && resp.ok) {
+              cache.put(req, resp.clone());
+            }
+            return resp;
+          })
+          .catch(() => null);
+
+        if (cached) {
+          event.waitUntil(networkPromise);
+          return cached;
+        }
+        return (await networkPromise) || caches.match("./index.html");
+      })
+    );
+    return;
+  }
+
+  // 2) Librerías CDN versionadas e imágenes GitHub: Cache First (0ms en visitas repetidas)
+  if (IMMUTABLE_HOSTS.has(url.hostname)) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
         if (cached) return cached;
-        return fetch(event.request).then((resp) => {
-          const respClone = resp.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, respClone));
+        return fetch(req).then((resp) => {
+          if (resp && (resp.ok || resp.type === "opaque")) {
+            const respClone = resp.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, respClone));
+          }
           return resp;
         });
       })
@@ -69,9 +124,27 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Para el resto, intentar red y fallback a caché
+  // 3) Tiles del mapa (OpenStreetMap): Cache First con límite de entradas
+  if (url.hostname.endsWith("tile.openstreetmap.org")) {
+    event.respondWith(
+      caches.open(RUNTIME_CACHE).then((cache) =>
+        cache.match(req).then((cached) => {
+          if (cached) return cached;
+          return fetch(req).then((resp) => {
+            if (resp && (resp.ok || resp.type === "opaque")) {
+              cache.put(req, resp.clone()).then(() => trimCache(RUNTIME_CACHE, MAX_RUNTIME_ENTRIES));
+            }
+            return resp;
+          }).catch(() => cached);
+        })
+      )
+    );
+    return;
+  }
+
+  // 4) Resto de peticiones (APIs/Firebase): Network First con fallback a caché
   event.respondWith(
-    fetch(event.request).catch(() => caches.match(event.request))
+    fetch(req).catch(() => caches.match(req))
   );
 });
 
@@ -79,11 +152,9 @@ self.addEventListener("fetch", (event) => {
 // PUSH NOTIFICATIONS (Firebase Cloud Messaging)
 // ============================================
 
-// Importar SDKs de Firebase para el Service Worker
 importScripts('https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/10.7.1/firebase-messaging-compat.js');
 
-// Inicializar Firebase en el Service Worker
 firebase.initializeApp({
   apiKey: "AIzaSyDNxcJzstTVF3tyCXjT526-8GDKMLTamIM",
   authDomain: "dale-pwa.firebaseapp.com",
@@ -95,7 +166,6 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-// Manejar mensajes recibidos en segundo plano (app cerrada o en otra pestaña)
 messaging.onBackgroundMessage((payload) => {
   console.log('[sw.js] Mensaje recibido en segundo plano:', payload);
 
@@ -113,7 +183,6 @@ messaging.onBackgroundMessage((payload) => {
   self.registration.showNotification(notificationTitle, notificationOptions);
 });
 
-// Manejar clics en notificaciones
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
 
@@ -130,7 +199,6 @@ self.addEventListener("notificationclick", (event) => {
   );
 });
 
-// Suscripción a push (llamada desde app.js vía postMessage)
 self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "SUBSCRIBE_PUSH") {
     subscribeToPush().then((subscription) => {

@@ -14,6 +14,28 @@ const app = {
   comercioSeleccionado: null,
   planSeleccionado: null,
   metodoPago: 'tarjeta',
+  vistaActual: null,
+  _toastTimer: null,
+  _mapaPendiente: false,
+  _els: {},
+  _cache: {
+    comercios: null,
+    promociones: null,
+    seguidos: null,
+    notificaciones: null,
+    planesPago: null,
+    usuarios: null
+  },
+  _dirty: {
+    comercios: true,
+    seguidos: true,
+    promos: true,
+    notificaciones: true,
+    marcadores: true,
+    planes: true,
+    perfil: true
+  },
+  LOGO_FALLBACK: 'https://raw.githubusercontent.com/Simonchuelo/DALE-/main/assets/logo-dale.png',
 
   // ── Claves de storage ──
   STORAGE: {
@@ -54,6 +76,7 @@ const app = {
 
   // ── Inicialización ──
   init() {
+    this.cacheElements();
     this.cargarEstado();
     this.aplicarTema();
     this.verificarSesion();
@@ -62,25 +85,82 @@ const app = {
     this.verificarNotificaciones();
   },
 
+  cacheElements() {
+    this._els = {
+      hero: document.getElementById('hero'),
+      btnTema: document.getElementById('btnTema'),
+      btnUsuario: document.getElementById('btnUsuario'),
+      btnUsuarioLabel: document.getElementById('btnUsuarioLabel'),
+      badgeNotif: document.getElementById('badgeNotif'),
+      gridComercios: document.getElementById('gridComercios'),
+      gridSeguidos: document.getElementById('gridSeguidos'),
+      vacioSeguidos: document.getElementById('vacioSeguidos'),
+      gridPromos: document.getElementById('gridPromos'),
+      gridPlanes: document.getElementById('gridPlanes'),
+      listaNotificaciones: document.getElementById('listaNotificaciones'),
+      btnPermitirNotif: document.getElementById('btnPermitirNotif'),
+      contenidoPerfil: document.getElementById('contenidoPerfil'),
+      modalOverlay: document.getElementById('modalOverlay'),
+      modalContenido: document.getElementById('modalContenido'),
+      toast: document.getElementById('toast'),
+      mapa: document.getElementById('mapa'),
+      views: Array.from(document.querySelectorAll('.view')),
+      navItems: Array.from(document.querySelectorAll('.bottom-nav .nav-item'))
+    };
+  },
+
+  // ── Acceso cacheado a localStorage (O(1) en memoria) ──
+  leerColeccion(clave, fallback = []) {
+    if (this._cache[clave] !== null && this._cache[clave] !== undefined) {
+      return this._cache[clave];
+    }
+    try {
+      const raw = localStorage.getItem(this.STORAGE[clave]);
+      const data = raw ? JSON.parse(raw) : fallback;
+      this._cache[clave] = data;
+      return data;
+    } catch {
+      this._cache[clave] = fallback;
+      return fallback;
+    }
+  },
+
+  guardarColeccion(clave, data) {
+    this._cache[clave] = data;
+    localStorage.setItem(this.STORAGE[clave], JSON.stringify(data));
+  },
+
   cargarEstado() {
     const guardado = localStorage.getItem(this.STORAGE.usuarioActual);
-    if (guardado) this.usuario = JSON.parse(guardado);
+    if (guardado) {
+      try { this.usuario = JSON.parse(guardado); } catch { this.usuario = null; }
+    }
 
-    // Inicializar datos semilla si no existen
+    // Inicializar datos semilla y cargar en memoria una sola vez
     if (!localStorage.getItem(this.STORAGE.comercios)) {
-      localStorage.setItem(this.STORAGE.comercios, JSON.stringify(this.COMERCIOS_SEED));
+      this.guardarColeccion('comercios', this.COMERCIOS_SEED.slice());
+    } else {
+      this.leerColeccion('comercios', []);
     }
     if (!localStorage.getItem(this.STORAGE.promociones)) {
-      localStorage.setItem(this.STORAGE.promociones, JSON.stringify(this.PROMOS_SEED));
+      this.guardarColeccion('promociones', this.PROMOS_SEED.slice());
+    } else {
+      this.leerColeccion('promociones', []);
     }
     if (!localStorage.getItem(this.STORAGE.seguidos)) {
-      localStorage.setItem(this.STORAGE.seguidos, JSON.stringify([]));
+      this.guardarColeccion('seguidos', []);
+    } else {
+      this.leerColeccion('seguidos', []);
     }
     if (!localStorage.getItem(this.STORAGE.notificaciones)) {
-      localStorage.setItem(this.STORAGE.notificaciones, JSON.stringify([]));
+      this.guardarColeccion('notificaciones', []);
+    } else {
+      this.leerColeccion('notificaciones', []);
     }
     if (!localStorage.getItem(this.STORAGE.planesPago)) {
-      localStorage.setItem(this.STORAGE.planesPago, JSON.stringify([]));
+      this.guardarColeccion('planesPago', []);
+    } else {
+      this.leerColeccion('planesPago', []);
     }
   },
 
@@ -90,65 +170,71 @@ const app = {
 
   // ── Navegación ──
   nav(vista) {
-    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
-    const el = document.getElementById(`view-${vista}`);
+    const targetId = vista === 'mapa' ? 'home' : vista;
+    this.vistaActual = vista;
+
+    const views = this._els.views;
+    for (let i = 0; i < views.length; i++) {
+      views[i].classList.remove('active');
+    }
+    const el = document.getElementById(`view-${targetId}`);
     if (el) el.classList.add('active');
 
-    // Actualizar nav inferior
-    document.querySelectorAll('.bottom-nav .nav-item').forEach(item => item.classList.remove('active'));
-
-    // Ocultar hero en vistas internas
-    const hero = document.getElementById('hero');
-    if (vista === 'home' || vista === 'mapa') {
-      hero.style.display = 'block';
-    } else {
-      hero.style.display = 'none';
+    // Actualizar nav inferior usando refs cacheadas
+    const navItems = this._els.navItems;
+    for (let i = 0; i < navItems.length; i++) {
+      navItems[i].classList.remove('active');
     }
 
-    // Lógica por vista
+    // Ocultar hero en vistas internas
+    if (this._els.hero) {
+      this._els.hero.style.display = (vista === 'home' || vista === 'mapa') ? 'block' : 'none';
+    }
+
+    // Lógica por vista (solo re-renderiza si está dirty)
     switch (vista) {
       case 'home':
       case 'mapa':
-        document.querySelector('.bottom-nav .nav-item:nth-child(1)').classList.add('active');
-        this.inicializarMapa();
-        this.renderComercios();
+        if (navItems[vista === 'mapa' ? 1 : 0]) {
+          navItems[vista === 'mapa' ? 1 : 0].classList.add('active');
+        }
+        if (this._dirty.comercios) this.renderComercios();
+        this.programarMapa();
+        if (vista === 'mapa' && this._els.mapa) {
+          this._els.mapa.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
         break;
       case 'seguidos':
-        document.querySelector('.bottom-nav .nav-item:nth-child(3)').classList.add('active');
-        this.renderSeguidos();
+        if (navItems[2]) navItems[2].classList.add('active');
+        if (this._dirty.seguidos) this.renderSeguidos();
         break;
       case 'promos':
-        document.querySelector('.bottom-nav .nav-item:nth-child(1)').classList.add('active');
-        this.renderPromos();
+        if (navItems[0]) navItems[0].classList.add('active');
+        if (this._dirty.promos) this.renderPromos();
         break;
       case 'notificaciones':
-        document.querySelector('.bottom-nav .nav-item:nth-child(4)').classList.add('active');
-        this.renderNotificaciones();
+        if (navItems[3]) navItems[3].classList.add('active');
+        if (this._dirty.notificaciones) this.renderNotificaciones();
         break;
       case 'perfil':
-        document.querySelector('.bottom-nav .nav-item:nth-child(5)').classList.add('active');
-        this.renderPerfil();
+        if (navItems[4]) navItems[4].classList.add('active');
+        if (this._dirty.perfil) this.renderPerfil();
         break;
       case 'planes':
-        document.querySelector('.bottom-nav .nav-item:nth-child(1)').classList.add('active');
-        this.renderPlanes();
+        if (navItems[0]) navItems[0].classList.add('active');
+        if (this._dirty.planes) this.renderPlanes();
         break;
       case 'contacto':
-        document.querySelector('.bottom-nav .nav-item:nth-child(1)').classList.add('active');
+        if (navItems[0]) navItems[0].classList.add('active');
         break;
     }
-
-    // Cerrar menú si está abierto en móvil
   },
 
   // ── Tema ──
   aplicarTema() {
-    if (this.modoOscuro) {
-      document.body.classList.add('dark-mode');
-      document.getElementById('btnTema').textContent = '☀️';
-    } else {
-      document.body.classList.remove('dark-mode');
-      document.getElementById('btnTema').textContent = '🌙';
+    document.body.classList.toggle('dark-mode', this.modoOscuro);
+    if (this._els.btnTema) {
+      this._els.btnTema.textContent = this.modoOscuro ? '☀️' : '🌙';
     }
   },
 
@@ -159,14 +245,16 @@ const app = {
 
   // ── Autenticación ──
   verificarSesion() {
-    const btnUsuario = document.getElementById('btnUsuario');
+    const btnUsuario = this._els.btnUsuario;
+    const label = this._els.btnUsuarioLabel || btnUsuario;
     if (this.usuario) {
-      btnUsuario.textContent = this.usuario.rol === 'negocio' ? '🏪' : '👤';
+      label.textContent = this.usuario.rol === 'negocio' ? '🏪' : '👤';
       btnUsuario.onclick = () => this.nav('perfil');
     } else {
-      btnUsuario.textContent = '👤 Iniciar sesión';
+      label.textContent = '👤 Iniciar sesión';
       btnUsuario.onclick = () => this.abrirAuth();
     }
+    this._dirty.perfil = true;
     this.actualizarBadgeNotif();
   },
 
@@ -220,8 +308,8 @@ const app = {
           rol: 'cliente'
         };
       } else {
-        // Modo localStorage
-        const usuarios = JSON.parse(localStorage.getItem(this.STORAGE.usuarios) || '[]');
+        // Modo localStorage (cacheado)
+        const usuarios = this.leerColeccion('usuarios', []);
         const u = usuarios.find(x => x.email === email && x.pass === pass);
         if (!u) {
           msg.textContent = 'Credenciales incorrectas';
@@ -266,7 +354,7 @@ const app = {
           rol: this.rolSeleccionado
         };
       } else {
-        const usuarios = JSON.parse(localStorage.getItem(this.STORAGE.usuarios) || '[]');
+        const usuarios = this.leerColeccion('usuarios', []);
         if (usuarios.find(x => x.email === email)) {
           msg.textContent = 'El email ya está registrado';
           msg.style.color = 'var(--rojo)';
@@ -281,12 +369,12 @@ const app = {
           rol: this.rolSeleccionado
         };
         usuarios.push(nuevo);
-        localStorage.setItem(this.STORAGE.usuarios, JSON.stringify(usuarios));
+        this.guardarColeccion('usuarios', usuarios);
         this.usuario = nuevo;
 
         // Si es negocio, crear comercio vacío
         if (this.rolSeleccionado === 'negocio') {
-          const comercios = JSON.parse(localStorage.getItem(this.STORAGE.comercios) || '[]');
+          const comercios = this.leerColeccion('comercios', []);
           comercios.push({
             id: 'neg_' + Date.now(),
             nombre: nombreNegocio || 'Mi nuevo local',
@@ -294,11 +382,13 @@ const app = {
             direccion: '',
             lat: -34.65,
             lng: -58.72,
-            imagen: 'https://raw.githubusercontent.com/Simonchuelo/DALE-/main/assets/logo-dale.png',
+            imagen: this.LOGO_FALLBACK,
             activo: false,
             duenoId: this.usuario.id
           });
-          localStorage.setItem(this.STORAGE.comercios, JSON.stringify(comercios));
+          this.guardarColeccion('comercios', comercios);
+          this._dirty.comercios = true;
+          this._dirty.marcadores = true;
         }
       }
       this.guardarEstado();
@@ -323,81 +413,117 @@ const app = {
   },
 
   // ── Comercios ──
+  _jsIdArg(id) {
+    return typeof id === 'number' ? String(id) : `'${String(id)}'`;
+  },
+
   renderComercios() {
-    const grid = document.getElementById('gridComercios');
-    const comercios = JSON.parse(localStorage.getItem(this.STORAGE.comercios) || '[]');
-    const promos = JSON.parse(localStorage.getItem(this.STORAGE.promociones) || '[]');
-    const seguidos = JSON.parse(localStorage.getItem(this.STORAGE.seguidos) || '[]');
+    const grid = this._els.gridComercios;
+    const comercios = this.leerColeccion('comercios', []);
+    const promos = this.leerColeccion('promociones', []);
+    const seguidosSet = new Set(this.leerColeccion('seguidos', []));
 
-    const activos = comercios.filter(c => c.activo !== false);
+    // Agrupar promos vigentes por comercio en O(M)
+    const promosPorComercio = new Map();
+    for (let i = 0; i < promos.length; i++) {
+      const p = promos[i];
+      if (!p.vigente) continue;
+      let lista = promosPorComercio.get(p.comercioId);
+      if (!lista) {
+        lista = [];
+        promosPorComercio.set(p.comercioId, lista);
+      }
+      lista.push(p);
+    }
 
-    grid.innerHTML = activos.map(c => {
-      const promosC = promos.filter(p => p.comercioId === c.id && p.vigente);
-      const esSeguido = seguidos.includes(c.id);
+    const fallback = this.LOGO_FALLBACK;
+    const html = [];
+    for (let i = 0; i < comercios.length; i++) {
+      const c = comercios[i];
+      if (c.activo === false) continue;
+      const promosC = promosPorComercio.get(c.id);
+      const esSeguido = seguidosSet.has(c.id);
+      const idArg = this._jsIdArg(c.id);
 
-      return `
-        <div class="comercio-card" onclick="app.abrirDetalleComercio(${c.id})">
-          <img src="${c.imagen || 'https://raw.githubusercontent.com/Simonchuelo/DALE-/main/assets/logo-dale.png'}" class="comercio-img" alt="${c.nombre}" onerror="this.src='https://raw.githubusercontent.com/Simonchuelo/DALE-/main/assets/logo-dale.png'">
+      html.push(`
+        <div class="comercio-card" onclick="app.abrirDetalleComercio(${idArg})">
+          <img src="${c.imagen || fallback}" class="comercio-img" alt="${c.nombre}" loading="lazy" decoding="async" width="260" height="150" onerror="this.onerror=null;this.src='${fallback}'">
           <div class="comercio-card-content">
             <div class="comercio-rubro">${c.rubro}</div>
             <div class="comercio-nombre">${c.nombre}</div>
             <div class="comercio-direccion">📍 ${c.direccion}</div>
-            ${promosC.length ? `<div class="comercio-promos">${promosC.map(p => `<span class="promo-badge">${p.titulo} - ${p.descuento}</span>`).join('')}</div>` : ''}
+            ${promosC ? `<div class="comercio-promos">${promosC.map(p => `<span class="promo-badge">${p.titulo} - ${p.descuento}</span>`).join('')}</div>` : ''}
           </div>
           <div class="acciones-comercio">
-            <button class="btn-outline" style="flex:1;" onclick="event.stopPropagation(); app.toggleSeguir(${c.id})">${esSeguido ? '⭐ Seguido' : '☆ Seguir'}</button>
-            <button class="btn-lima" style="flex:1;" onclick="event.stopPropagation(); app.verPromocionesComercio(${c.id})">Ver ofertas</button>
+            <button class="btn-outline" style="flex:1;" data-seguir-id="${c.id}" onclick="event.stopPropagation(); app.toggleSeguir(${idArg})">${esSeguido ? '⭐ Seguido' : '☆ Seguir'}</button>
+            <button class="btn-lima" style="flex:1;" onclick="event.stopPropagation(); app.verPromocionesComercio(${idArg})">Ver ofertas</button>
           </div>
         </div>
-      `;
-    }).join('');
+      `);
+    }
+    grid.innerHTML = html.join('');
+    this._dirty.comercios = false;
   },
 
   renderSeguidos() {
-    const grid = document.getElementById('gridSeguidos');
-    const vacio = document.getElementById('vacioSeguidos');
-    const seguidos = JSON.parse(localStorage.getItem(this.STORAGE.seguidos) || '[]');
-    const comercios = JSON.parse(localStorage.getItem(this.STORAGE.comercios) || '[]');
-    const mios = comercios.filter(c => seguidos.includes(c.id) && c.activo !== false);
+    const grid = this._els.gridSeguidos;
+    const vacio = this._els.vacioSeguidos;
+    const seguidosSet = new Set(this.leerColeccion('seguidos', []));
+    const comercios = this.leerColeccion('comercios', []);
+    const mios = comercios.filter(c => seguidosSet.has(c.id) && c.activo !== false);
 
     if (mios.length === 0) {
       grid.innerHTML = '';
       vacio.style.display = 'block';
+      this._dirty.seguidos = false;
       return;
     }
     vacio.style.display = 'none';
-    grid.innerHTML = mios.map(c => `
-      <div class="comercio-card" onclick="app.abrirDetalleComercio(${c.id})">
-        <img src="${c.imagen || 'https://raw.githubusercontent.com/Simonchuelo/DALE-/main/assets/logo-dale.png'}" class="comercio-img" alt="${c.nombre}" onerror="this.src='https://raw.githubusercontent.com/Simonchuelo/DALE-/main/assets/logo-dale.png'">
+    const fallback = this.LOGO_FALLBACK;
+    grid.innerHTML = mios.map(c => {
+      const idArg = this._jsIdArg(c.id);
+      return `
+      <div class="comercio-card" onclick="app.abrirDetalleComercio(${idArg})">
+        <img src="${c.imagen || fallback}" class="comercio-img" alt="${c.nombre}" loading="lazy" decoding="async" width="260" height="150" onerror="this.onerror=null;this.src='${fallback}'">
         <div class="comercio-card-content">
           <div class="comercio-rubro">${c.rubro}</div>
           <div class="comercio-nombre">${c.nombre}</div>
           <div class="comercio-direccion">📍 ${c.direccion}</div>
         </div>
         <div class="acciones-comercio">
-          <button class="btn-outline" style="flex:1; color:var(--rojo);" onclick="event.stopPropagation(); app.toggleSeguir(${c.id})">⭐ Dejar de seguir</button>
+          <button class="btn-outline" style="flex:1; color:var(--rojo);" onclick="event.stopPropagation(); app.toggleSeguir(${idArg})">⭐ Dejar de seguir</button>
         </div>
       </div>
-    `).join('');
+    `;
+    }).join('');
+    this._dirty.seguidos = false;
   },
 
   renderPromos() {
-    const grid = document.getElementById('gridPromos');
-    const promos = JSON.parse(localStorage.getItem(this.STORAGE.promociones) || '[]');
-    const comercios = JSON.parse(localStorage.getItem(this.STORAGE.comercios) || '[]');
+    const grid = this._els.gridPromos;
+    const promos = this.leerColeccion('promociones', []);
+    const comercios = this.leerColeccion('comercios', []);
 
-    const vigentes = promos.filter(p => p.vigente);
+    const comerciosById = new Map();
+    for (let i = 0; i < comercios.length; i++) {
+      comerciosById.set(comercios[i].id, comercios[i]);
+    }
 
-    grid.innerHTML = vigentes.map(p => {
-      const c = comercios.find(x => x.id === p.comercioId);
-      return `
+    const html = [];
+    for (let i = 0; i < promos.length; i++) {
+      const p = promos[i];
+      if (!p.vigente) continue;
+      const c = comerciosById.get(p.comercioId);
+      html.push(`
         <div class="promo-card">
           <div class="promo-descuento">${p.descuento}</div>
           <div class="promo-titulo">${p.titulo}</div>
           ${c ? `<div class="promo-comercio">${c.nombre} · ${c.rubro}</div>` : ''}
         </div>
-      `;
-    }).join('');
+      `);
+    }
+    grid.innerHTML = html.join('');
+    this._dirty.promos = false;
   },
 
   toggleSeguir(comercioId) {
@@ -406,9 +532,10 @@ const app = {
       this.abrirAuth();
       return;
     }
-    let seguidos = JSON.parse(localStorage.getItem(this.STORAGE.seguidos) || '[]');
+    const seguidos = this.leerColeccion('seguidos', []);
     const idx = seguidos.indexOf(comercioId);
-    if (idx === -1) {
+    const ahoraSeguido = idx === -1;
+    if (ahoraSeguido) {
       seguidos.push(comercioId);
       this.mostrarToast('¡Ahora seguís este comercio!');
       this.generarNotificacion(`¡Seguís un comercio!`, 'Recibirás sus novedades y ofertas.');
@@ -416,21 +543,34 @@ const app = {
       seguidos.splice(idx, 1);
       this.mostrarToast('Dejaste de seguir este comercio');
     }
-    localStorage.setItem(this.STORAGE.seguidos, JSON.stringify(seguidos));
-    this.renderComercios();
-    this.renderSeguidos();
+    this.guardarColeccion('seguidos', seguidos);
+
+    // Actualización puntual en el DOM sin re-renderizar todas las tarjetas/imágenes
+    const btn = this._els.gridComercios.querySelector(`button[data-seguir-id="${comercioId}"]`);
+    if (btn) {
+      btn.textContent = ahoraSeguido ? '⭐ Seguido' : '☆ Seguir';
+    } else {
+      this._dirty.comercios = true;
+    }
+
+    this._dirty.seguidos = true;
+    if (this.vistaActual === 'seguidos') {
+      this.renderSeguidos();
+    }
     this.actualizarBadgeNotif();
   },
 
   abrirDetalleComercio(id) {
-    const comercios = JSON.parse(localStorage.getItem(this.STORAGE.comercios) || '[]');
+    const comercios = this.leerColeccion('comercios', []);
     const c = comercios.find(x => x.id == id);
     if (!c) return;
     this.comercioSeleccionado = c;
+    const fallback = this.LOGO_FALLBACK;
+    const idArg = this._jsIdArg(c.id);
 
     const contenido = `
       <div style="text-align:center; margin-bottom:16px;">
-        <img src="${c.imagen || 'https://raw.githubusercontent.com/Simonchuelo/DALE-/main/assets/logo-dale.png'}" style="width:100px; height:100px; border-radius:50%; object-fit:cover; margin-bottom:12px;" onerror="this.src='https://raw.githubusercontent.com/Simonchuelo/DALE-/main/assets/logo-dale.png'">
+        <img src="${c.imagen || fallback}" style="width:100px; height:100px; border-radius:50%; object-fit:cover; margin-bottom:12px;" decoding="async" onerror="this.onerror=null;this.src='${fallback}'">
         <div style="font-weight:700; font-size:1.25rem; color:var(--oscuro);">${c.nombre}</div>
         <div style="color:var(--gris-sec); font-size:0.9rem;">${c.rubro}</div>
       </div>
@@ -443,28 +583,28 @@ const app = {
         <div id="ofertasDetalle"></div>
       </div>
       <div style="display:flex; gap:8px; margin-top:20px;">
-        <button class="btn-lima" style="flex:1;" onclick="app.navegarHaciaComercio(${c.id})">🧭 Navegar hacia el local</button>
+        <button class="btn-lima" style="flex:1;" onclick="app.navegarHaciaComercio(${idArg})">🧭 Navegar hacia el local</button>
         <button class="btn-outline" style="flex:1;" onclick="app.cerrarModal()">Cerrar</button>
       </div>
     `;
-    document.getElementById('modalContenido').innerHTML = contenido;
-    document.getElementById('modalOverlay').classList.add('activo');
+    this._els.modalContenido.innerHTML = contenido;
+    this._els.modalOverlay.classList.add('activo');
     this.renderOfertasDetalle(c.id);
   },
 
   renderOfertasDetalle(comercioId) {
-    const promos = JSON.parse(localStorage.getItem(this.STORAGE.promociones) || '[]');
-    const mías = promos.filter(p => p.comercioId == comercioId && p.vigente);
+    const promos = this.leerColeccion('promociones', []);
+    const mias = promos.filter(p => p.comercioId == comercioId && p.vigente);
     const cont = document.getElementById('ofertasDetalle');
-    if (mías.length === 0) {
+    if (mias.length === 0) {
       cont.innerHTML = '<div style="color:var(--gris-sec); font-size:0.9rem;">Sin ofertas vigentes</div>';
     } else {
-      cont.innerHTML = mías.map(p => `<div style="background:var(--lima); color:var(--oscuro); padding:6px 10px; border-radius:8px; font-size:0.85rem; margin-bottom:6px; display:inline-block;">${p.titulo} - ${p.descuento}</div>`).join('');
+      cont.innerHTML = mias.map(p => `<div style="background:var(--lima); color:var(--oscuro); padding:6px 10px; border-radius:8px; font-size:0.85rem; margin-bottom:6px; display:inline-block;">${p.titulo} - ${p.descuento}</div>`).join('');
     }
   },
 
   cerrarModal() {
-    document.getElementById('modalOverlay').classList.remove('activo');
+    this._els.modalOverlay.classList.remove('activo');
   },
 
   verPromocionesComercio(id) {
@@ -481,10 +621,24 @@ const app = {
   },
 
   // ── Mapa ──
-  inicializarMapa() {
-    if (this.mapa) return; // Ya inicializado
+  programarMapa() {
+    if (this._mapaPendiente) return;
+    this._mapaPendiente = true;
+    requestAnimationFrame(() => {
+      this._mapaPendiente = false;
+      if (!this.mapa) {
+        this.inicializarMapa();
+      } else {
+        this.mapa.invalidateSize();
+        if (this._dirty.marcadores) this.renderMarcadores();
+      }
+    });
+  },
 
-    this.mapa = L.map('mapa').setView([-34.65, -58.72], 14);
+  inicializarMapa() {
+    if (this.mapa || typeof L === 'undefined') return;
+
+    this.mapa = L.map('mapa', { preferCanvas: true }).setView([-34.65, -58.72], 14);
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '© OpenStreetMap contributors'
@@ -495,13 +649,13 @@ const app = {
 
   renderMarcadores() {
     if (!this.mapa) return;
-    // Limpiar marcadores existentes
     Object.values(this.marcadores).forEach(m => this.mapa.removeLayer(m));
     this.marcadores = {};
 
-    const comercios = JSON.parse(localStorage.getItem(this.STORAGE.comercios) || '[]');
-    comercios.forEach(c => {
-      if (c.activo === false) return;
+    const comercios = this.leerColeccion('comercios', []);
+    for (let i = 0; i < comercios.length; i++) {
+      const c = comercios[i];
+      if (c.activo === false) continue;
       const marker = L.marker([c.lat, c.lng]).addTo(this.mapa);
       marker.bindPopup(`
         <b>${c.nombre}</b><br>
@@ -509,7 +663,8 @@ const app = {
         ${c.direccion}
       `);
       this.marcadores[c.id] = marker;
-    });
+    }
+    this._dirty.marcadores = false;
   },
 
   // ── Notificaciones ──
@@ -564,8 +719,8 @@ const app = {
       });
     }
 
-    // Guardar en lista local
-    const notifs = JSON.parse(localStorage.getItem(this.STORAGE.notificaciones) || '[]');
+    // Guardar en lista local (cacheado)
+    const notifs = this.leerColeccion('notificaciones', []);
     notifs.unshift({
       id: Date.now(),
       titulo,
@@ -573,22 +728,29 @@ const app = {
       fecha: new Date().toLocaleString('es-AR'),
       leida: false
     });
-    localStorage.setItem(this.STORAGE.notificaciones, JSON.stringify(notifs));
+    this.guardarColeccion('notificaciones', notifs);
+    this._dirty.notificaciones = true;
+    if (this.vistaActual === 'notificaciones') {
+      this.renderNotificaciones();
+    }
     this.actualizarBadgeNotif();
   },
 
   verificarNotificaciones() {
-    const btn = document.getElementById('btnPermitirNotif');
-    if (Notification.permission === 'granted') {
+    const btn = this._els.btnPermitirNotif;
+    if (btn && 'Notification' in window && Notification.permission === 'granted') {
       btn.style.display = 'none';
     }
     this.actualizarBadgeNotif();
   },
 
   actualizarBadgeNotif() {
-    const notifs = JSON.parse(localStorage.getItem(this.STORAGE.notificaciones) || '[]');
-    const noLeidas = notifs.filter(n => !n.leida).length;
-    const badge = document.getElementById('badgeNotif');
+    const notifs = this.leerColeccion('notificaciones', []);
+    let noLeidas = 0;
+    for (let i = 0; i < notifs.length; i++) {
+      if (!notifs[i].leida) noLeidas++;
+    }
+    const badge = this._els.badgeNotif;
     if (badge) {
       badge.textContent = noLeidas;
       badge.style.display = noLeidas > 0 ? 'flex' : 'none';
@@ -596,8 +758,8 @@ const app = {
   },
 
   renderNotificaciones() {
-    const lista = document.getElementById('listaNotificaciones');
-    const notifs = JSON.parse(localStorage.getItem(this.STORAGE.notificaciones) || '[]');
+    const lista = this._els.listaNotificaciones;
+    const notifs = this.leerColeccion('notificaciones', []);
 
     if (notifs.length === 0) {
       lista.innerHTML = '<div class="vacio">📭 No hay notificaciones todavía.</div>';
@@ -610,14 +772,16 @@ const app = {
         </div>
       `).join('');
     }
+    this._dirty.notificaciones = false;
     this.actualizarBadgeNotif();
   },
 
   // ── Perfil ──
   renderPerfil() {
-    const cont = document.getElementById('contenidoPerfil');
+    const cont = this._els.contenidoPerfil;
     if (!this.usuario) {
       cont.innerHTML = '<p style="text-align:center; color:var(--gris-sec);">Iniciá sesión para ver tu perfil.</p>';
+      this._dirty.perfil = false;
       return;
     }
 
@@ -631,7 +795,7 @@ const app = {
     `;
 
     if (this.usuario.rol === 'negocio') {
-      const comercios = JSON.parse(localStorage.getItem(this.STORAGE.comercios) || '[]');
+      const comercios = this.leerColeccion('comercios', []);
       const miNegocio = comercios.find(c => c.duenoId === this.usuario.id);
 
       html += `
@@ -640,7 +804,7 @@ const app = {
           <div class="form-group"><label>Nombre del local</label><input id="negNombre" value="${miNegocio ? miNegocio.nombre : ''}"></div>
           <div class="form-group"><label>Rubro</label><input id="negRubro" value="${miNegocio ? miNegocio.rubro : ''}"></div>
           <div class="form-group"><label>Dirección</label><input id="negDireccion" value="${miNegocio ? miNegocio.direccion : ''}"></div>
-          <button class="btn-lima" style="width:100%; margin-top:16px;" onclick="app.guardarNegocio(${miNegocio ? miNegocio.id : 'nuevo'})">Guardar cambios</button>
+          <button class="btn-lima" style="width:100%; margin-top:16px;" onclick="app.guardarNegocio(${miNegocio ? this._jsIdArg(miNegocio.id) : "'nuevo'"})">Guardar cambios</button>
           ${miNegocio ? `<button class="btn-outline" style="width:100%; margin-top:8px;" onclick="app.verPlanesNegocio()">Gestionar plan de pagos</button>` : ''}
         </div>
       `;
@@ -648,6 +812,7 @@ const app = {
 
     html += `<button class="btn-outline" style="width:100%; margin-top:24px;" onclick="app.logout()">Cerrar sesión</button>`;
     cont.innerHTML = html;
+    this._dirty.perfil = false;
   },
 
   guardarNegocio(id) {
@@ -659,7 +824,7 @@ const app = {
       return;
     }
 
-    let comercios = JSON.parse(localStorage.getItem(this.STORAGE.comercios) || '[]');
+    const comercios = this.leerColeccion('comercios', []);
     if (id === 'nuevo') {
       const nuevoId = 'neg_' + Date.now();
       comercios.push({
@@ -669,7 +834,7 @@ const app = {
         direccion,
         lat: -34.65,
         lng: -58.72,
-        imagen: 'https://raw.githubusercontent.com/Simonchuelo/DALE-/main/assets/logo-dale.png',
+        imagen: this.LOGO_FALLBACK,
         activo: true,
         duenoId: this.usuario.id
       });
@@ -682,9 +847,16 @@ const app = {
         comercios[idx].activo = true;
       }
     }
-    localStorage.setItem(this.STORAGE.comercios, JSON.stringify(comercios));
-    this.renderComercios();
-    this.renderMarcadores();
+    this.guardarColeccion('comercios', comercios);
+    this._dirty.comercios = true;
+    this._dirty.seguidos = true;
+    this._dirty.promos = true;
+    this._dirty.marcadores = true;
+    this._dirty.perfil = true;
+    if (this.vistaActual === 'home' || this.vistaActual === 'mapa') {
+      this.renderComercios();
+      this.renderMarcadores();
+    }
     this.mostrarToast('Negocio guardado');
   },
 
@@ -694,7 +866,7 @@ const app = {
 
   // ── Planes y pagos ──
   renderPlanes() {
-    const grid = document.getElementById('gridPlanes');
+    const grid = this._els.gridPlanes;
     grid.innerHTML = this.PLANES.map(p => `
       <div class="plan-card ${p.id === 'premium' ? 'featured' : ''}">
         <div class="plan-badge">Plan ${p.id.charAt(0).toUpperCase() + p.id.slice(1)}</div>
@@ -707,6 +879,7 @@ const app = {
         <button class="btn-lima" style="width:100%;" onclick="app.seleccionarPlan('${p.id}')">Elegir ${p.nombre.split(' ')[1]}</button>
       </div>
     `).join('');
+    this._dirty.planes = false;
   },
 
   seleccionarPlan(planId) {
@@ -754,10 +927,10 @@ const app = {
       vencimiento: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
     };
 
-    // Guardar en storage local
-    const pagos = JSON.parse(localStorage.getItem(this.STORAGE.planesPago) || '[]');
+    // Guardar en storage local (cacheado)
+    const pagos = this.leerColeccion('planesPago', []);
     pagos.push(pago);
-    localStorage.setItem(this.STORAGE.planesPago, JSON.stringify(pagos));
+    this.guardarColeccion('planesPago', pagos);
 
     // Si hay Firebase, sincronizar
     if (window.__FIREBASE_CONFIG__ && window.__FIREBASE_CONFIG__.apiKey !== 'TU_API_KEY_DE_FIREBASE') {
@@ -788,19 +961,27 @@ const app = {
 
   // ── Utilidades ──
   mostrarToast(texto) {
-    const t = document.getElementById('toast');
+    const t = this._els.toast;
+    if (!t) return;
     t.textContent = texto;
     t.classList.add('show');
-    setTimeout(() => t.classList.remove('show'), 2500);
+    clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => t.classList.remove('show'), 2500);
   },
 
   inicializarEventos() {
-    // Cerrar modal al hacer clic fuera
-    document.getElementById('modalOverlay').addEventListener('click', (e) => {
-      if (e.target === document.getElementById('modalOverlay')) this.cerrarModal();
-    });
+    const overlay = this._els.modalOverlay;
+    if (overlay) {
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) this.cerrarModal();
+      });
+    }
   }
 };
 
-// Iniciar aplicación
-app.init();
+// Iniciar aplicación cuando el DOM esté listo
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => app.init());
+} else {
+  app.init();
+}
