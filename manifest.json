@@ -1,0 +1,43 @@
+{
+  "name": "DALE+ - Tu barrio. Más oportunidades.",
+  "short_name": "DALE+",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1C1C1A",
+  "theme_color": "#DFFF00",
+  "description": "Plataforma de comercios de cercanía, promociones y notificaciones de descuentos en tu zona.",
+  "dir": "ltr",
+  "lang": "es-AR",
+  "categories": ["shopping", "local", "business"],
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/Simonchuelo/DALE-/main/assets/logo-dale.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "https://raw.githubusercontent.com/Simonchuelo/DALE-/main/assets/logo-dale.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "https://raw.githubusercontent.com/Simonchuelo/DALE-/main/Logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "https://raw.githubusercontent.com/Simonchuelo/DALE-/main/roadmap.jpeg",
+      "sizes": "1280x720",
+      "type": "image/jpeg",
+      "form_factor": "wide",
+      "label": "DALE+ - Mapa de comercios y promociones"
+    }
+  ]
+}

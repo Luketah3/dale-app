@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#DFFF00">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="DALE+">
+  <title>DALE+ - Tu barrio. Más oportunidades.</title>
+
+  <!-- PWA Manifest -->
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="https://raw.githubusercontent.com/Simonchuelo/DALE-/main/assets/logo-dale.png">
+  <link rel="apple-touch-icon" href="https://raw.githubusercontent.com/Simonchuelo/DALE-/main/assets/logo-dale.png">
+
+  <!-- Leaflet CSS (mapa) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+
+  <!-- Estilos -->
+  <link rel="stylesheet" href="styles.css">
+
+  <!-- Firebase SDKs -->
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-messaging-compat.js"></script>
+
+  <!-- Inicialización de Firebase (configuración + init) -->
+  <script type="module" src="firebase-init.js"></script>
+
+  <!-- App -->
+  <script src="app.js"></script>
+
+  <!-- Registro Service Worker -->
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js')
+          .then(reg => console.log('SW registrado:', reg.scope))
+          .catch(err => console.error('Error SW:', err));
+      });
+    }
+  </script>
+</head>
+<body>
+
+  <!-- ===== HEADER ===== -->
+  <header class="site-header">
+    <div class="header-left">
+      <div class="logo" onclick="app.nav('home')">
+        <img src="https://raw.githubusercontent.com/Simonchuelo/DALE-/main/assets/logo-dale.png" alt="DALE+" onerror="this.src='https://raw.githubusercontent.com/Simonchuelo/DALE-/main/Logo.png'">
+        <span>DALE+</span>
+      </div>
+    </div>
+    <div class="nav-actions">
+      <button class="btn-outline" onclick="app.toggleTema()" id="btnTema" title="Modo oscuro">🌙/☀️</button>
+      <button class="btn-lima" id="btnUsuario" onclick="app.abrirAuth()" style="position:relative;">
+        👤
+        <span class="badge-count" id="badgeNotif" style="display:none;">0</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ===== HERO ===== -->
+  <section class="hero" id="hero">
+    <h1>Tu barrio. Más oportunidades.</h1>
+    <p>Descubrí comercios cercanos, ofertas vigentes y recibí notificaciones de descuentos en tu zona.</p>
+  </section>
+
+  <!-- ===== VISTAS ===== -->
+
+  <!-- Home / Mapa -->
+  <div id="view-home" class="view active section">
+    <div class="seccion-titulo">🗺️ Comercios cercanos</div>
+    <div id="mapa"></div>
+    <div class="comercios-grid" id="gridComercios"></div>
+  </div>
+
+  <!-- Comercios que sigo -->
+  <div id="view-seguidos" class="view section">
+    <div class="seccion-titulo">⭐ Mis comercios favoritos</div>
+    <div class="comercios-grid" id="gridSeguidos"></div>
+    <p class="vacio" id="vacioSeguidos" style="display:none;">📭 No seguís ningún comercio todavía. Tocá el corazón en un comercio para seguirlo.</p>
+  </div>
+
+  <!-- Promociones -->
+  <div id="view-promos" class="view section">
+    <div class="seccion-titulo">🏷️ Promociones vigentes</div>
+    <div class="promos-grid" id="gridPromos"></div>
+  </div>
+
+  <!-- Notificaciones -->
+  <div id="view-notificaciones" class="view section">
+    <div class="seccion-titulo">📢 Notificaciones</div>
+    <button class="btn-permitir-notif" id="btnPermitirNotif" onclick="app.solicitarNotificaciones()">Activar notificaciones</button>
+    <div class="notificaciones-lista" id="listaNotificaciones"></div>
+  </div>
+
+  <!-- Perfil -->
+  <div id="view-perfil" class="view section">
+    <div class="seccion-titulo">👤 Mi perfil</div>
+    <div id="contenidoPerfil"></div>
+  </div>
+
+  <!-- Planes -->
+  <div id="view-planes" class="view section">
+    <div class="seccion-titulo">📋 Planes para comercios</div>
+    <div class="plans-grid" id="gridPlanes"></div>
+    <div class="cta-plan" style="text-align:center; margin-top:24px;">
+      <a href="#contacto" class="btn-lima" style="padding:14px 28px; font-size:1rem;">Quiero registrar mi comercio</a>
+    </div>
+  </div>
+
+  <!-- Contacto -->
+  <div id="view-contacto" class="view section">
+    <div class="seccion-titulo">📧 Contacto</div>
+    <div class="form-card">
+      <div class="form-group">
+        <label>Nombre y apellido</label>
+        <input type="text" id="ct-nombre" placeholder="Tu nombre">
+      </div>
+      <div class="form-group">
+        <label>Correo electrónico</label>
+        <input type="email" id="ct-email" placeholder="tu@email.com">
+      </div>
+      <div class="form-group">
+        <label>Tu comercio o negocio</label>
+        <input type="text" id="ct-comercio" placeholder="Nombre del local (opcional)">
+      </div>
+      <div class="form-group">
+        <label>Mensaje</label>
+        <textarea id="ct-mensaje" rows="4" placeholder="Escribinos tu consulta..."></textarea>
+      </div>
+      <button class="btn-lima" style="width:100%;" onclick="app.enviarContacto()">Enviar mensaje</button>
+    </div>
+    <div style="margin-top:24px; text-align:center;">
+      <p style="color:var(--gris-sec); font-size:0.9rem; margin-bottom:8px;">📍 datos de contacto</p>
+      <p style="font-size:0.9rem;">daleplus.app@gmail.com</p>
+      <p style="font-size:0.9rem;">+54 9 11 2345-6789</p>
+      <p style="font-size:0.9rem;">Av. Rivadavia 1234, Merlo, Buenos Aires</p>
+    </div>
+  </div>
+
+  <!-- Auth (login/registro) -->
+  <div id="view-auth" class="view section">
+    <div class="seccion-titulo">🔐 Acceso a DALE+</div>
+    <div class="form-card">
+      <div class="rol-selector">
+        <button class="rol-btn active" id="rolCliente" onclick="app.setRol('cliente')">👤 Vecino / Cliente</button>
+        <button class="rol-btn" id="rolNegocio" onclick="app.setRol('negocio')">🏪 Dueño de comercio</button>
+      </div>
+      <div id="formLogin">
+        <div class="form-group">
+          <label>Email</label>
+          <input type="email" id="loginEmail" placeholder="tu@email.com">
+        </div>
+        <div class="form-group">
+          <label>Contraseña</label>
+          <input type="password" id="loginPass" placeholder="••••••••">
+        </div>
+        <button class="btn-lima" style="width:100%;" onclick="app.login()">Ingresar</button>
+        <p style="text-align:center; margin-top:12px; font-size:0.9rem; color:var(--gris-sec);">
+          ¿No tenés cuenta? <span onclick="app.mostrarRegistro()" style="color:var(--lima); cursor:pointer; text-decoration:underline;">Crear cuenta</span>
+        </p>
+      </div>
+      <div id="formRegistro" style="display:none;">
+        <div class="form-group">
+          <label>Nombre</label>
+          <input type="text" id="regNombre" placeholder="Tu nombre">
+        </div>
+        <div class="form-group">
+          <label>Apellido</label>
+          <input type="text" id="regApellido" placeholder="Tu apellido">
+        </div>
+        <div class="form-group">
+          <label>Email</label>
+          <input type="email" id="regEmail" placeholder="tu@email.com">
+        </div>
+        <div class="form-group">
+          <label>Contraseña</label>
+          <input type="password" id="regPass" placeholder="••••••••">
+        </div>
+        <div class="form-group" id="grupoNegocio" style="display:none;">
+          <label>Nombre del comercio</label>
+          <input type="text" id="regNegocio" placeholder="Nombre del local">
+        </div>
+        <button class="btn-lima" style="width:100%;" onclick="app.registrar()">Crear cuenta</button>
+        <p style="text-align:center; margin-top:12px; font-size:0.9rem; color:var(--gris-sec);">
+          Ya tenés cuenta? <span onclick="app.mostrarLogin()" style="color:var(--lima); cursor:pointer; text-decoration:underline;">Iniciar sesión</span>
+        </p>
+      </div>
+      <div id="msgAuth" style="margin-top:12px; font-size:0.9rem; min-height:1.2em;"></div>
+    </div>
+  </div>
+
+  <!-- Pago de plan -->
+  <div id="view-pago" class="view section">
+    <div class="seccion-titulo">💳 Pago de plan mensual</div>
+    <div class="pago-card">
+      <div class="pago-resumen">
+        <div class="pago-linea"><span>Plan seleccionado</span><span id="pagoPlanNombre">-</span></div>
+        <div class="pago-linea"><span>Monto mensual</span><span id="pagoMonto">$0</span></div>
+        <div class="pago-linea"><span>Próximo vencimiento</span><span id="pagoVencimiento">-</span></div>
+        <div class="pago-total">Total: <span id="pagoTotal">$0</span></div>
+      </div>
+      <div class="metodos-pago">
+        <button class="metodo-btn activo" onclick="app.seleccionarMetodo('tarjeta')">💳 Tarjeta</button>
+        <button class="metodo-btn" onclick="app.seleccionarMetodo('transferencia')">🏦 Transferencia</button>
+      </div>
+      <div class="form-group">
+        <label>Número de tarjeta</label>
+        <input type="text" id="pagoTarjeta" placeholder="1234 5678 9012 3456" maxlength="19">
+      </div>
+      <div class="form-group" style="display:flex; gap:8px;">
+        <div style="flex:1;">
+          <label>Vencimiento</label>
+          <input type="text" id="pagoVenc" placeholder="MM/AA" maxlength="5">
+        </div>
+        <div style="flex:1;">
+          <label>CVV</label>
+          <input type="text" id="pagoCvv" placeholder="123" maxlength="3">
+        </div>
+      </div>
+      <button class="btn-lima" style="width:100%; margin-top:20px;" onclick="app.procesarPago()">Pagar y activar plan</button>
+      <p style="text-align:center; margin-top:12px; font-size:0.85rem; color:var(--gris-sec);">
+        Los pagos se procesan de forma segura. Recibirás un comprobante por email.
+      </p>
+      <button class="btn-outline" style="width:100%; margin-top:8px;" onclick="app.nav('planes')">Volver a planes</button>
+    </div>
+  </div>
+
+  <!-- Modal -->
+  <div class="modal-overlay" id="modalOverlay">
+    <div class="modal">
+      <button class="modal-close" onclick="app.cerrarModal()">×</button>
+      <div id="modalContenido"></div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast">Operación realizada correctamente</div>
+
+  <!-- ===== NAV INFERIOR (APP STYLE) ===== -->
+  <nav class="bottom-nav">
+    <div class="nav-item active" onclick="app.nav('home')">
+      <span class="emoji">🏠</span>
+      <span>Inicio</span>
+    </div>
+    <div class="nav-item" onclick="app.nav('mapa')">
+      <span class="emoji">🗺️</span>
+      <span>Mapa</span>
+    </div>
+    <div class="nav-item" onclick="app.nav('seguidos')">
+      <span class="emoji">⭐</span>
+      <span>Favoritas</span>
+    </div>
+    <div class="nav-item" onclick="app.nav('notificaciones')">
+      <span class="emoji">📢</span>
+      <span>Notif.</span>
+    </div>
+    <div class="nav-item" onclick="app.nav('perfil')">
+      <span class="emoji">👤</span>
+      <span>Perfil</span>
+    </div>
+  </nav>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+</body>
+</html>
